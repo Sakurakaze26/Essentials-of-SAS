@@ -29,22 +29,33 @@ PROC SGPLOT DATA=proj.credit_stage5;
 RUN;
 TITLE;
 
-/* ---------------------------------------------------------------
-   CHART 2: Scatter Plot - Annual Income vs Loan Amount, 
-             Grouped/Colored by Home Ownership
-   ------------------------------------------------------------- */
+/*=====================================================================
+  FIX: Scatter plot outlier handling
+  Problem: One extreme Annual_Income value (~150M) compresses the
+  entire chart. We keep the outlier in the underlying data (don't
+  delete real data), but exclude it from THIS visualization only,
+  and annotate that decision for transparency.
+=======================================================================*/
+
+/* Optional but recommended: quantify how many rows are affected */
+PROC SQL;
+    SELECT COUNT(*) AS Outlier_Count
+    FROM proj.credit_stage5
+    WHERE Annual_Income > 10000000;  /* $10M+ is unrealistic for this population */
+QUIT;
+
 PROC SGPLOT DATA=proj.credit_stage5;
-    /* SCATTER plots each individual borrower as a point.
-       GROUP= automatically color-codes and legends by category */
+    WHERE Annual_Income <= 10000000;  /* Filters the view only, not the source data */
+
     SCATTER X=Annual_Income Y=Current_Loan_Amount / 
         GROUP=Home_Ownership 
-        TRANSPARENCY=0.3     /* Helps visualize overlapping points */
+        TRANSPARENCY=0.3 
         MARKERATTRS=(SIZE=7);
 
     XAXIS LABEL="Annual Income ($)" GRID;
     YAXIS LABEL="Current Loan Amount ($)" GRID;
 
     TITLE "Annual Income vs. Loan Amount by Home Ownership";
-    TITLE2 "Source: proj.credit_merged_demo";
+    TITLE2 "Source: proj.credit_merged_demo (extreme outliers >$10M excluded from view)";
 RUN;
 TITLE;
