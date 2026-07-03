@@ -1,42 +1,14 @@
-/*==========================================================================
-  CS401 ESSENTIALS OF SAS - FINAL PROJECT
-  Enterprise Data Pipeline & Analytical Insights Portfolio
-
-  File name : pipeline_code.sas
-  Pathway   : Code Pathway
-  Dataset   : Credit train/test CSV files
-
-  BEFORE RUNNING IN SAS ONDEMAND:
-  1. Create this folder structure in SAS Studio:
-
-        Essentials_SAS
-        +-- Final Project
-            +-- Dataset
-                +-- credit_train.csv
-                +-- credit_test.csv
-
-  2. If your folder name is different, change only PROJECT_PATH below.
-
-  Pipeline structure required by the final project guide:
-      [1. Ingestion] -> [2. Clean Up] -> [3. Transformations]
-      -> [4. Calculations] -> [5. SAS Techniques] -> [6. Insights]
-==========================================================================*/
-
 options validvarname=v7;
 options nodate nonumber;
 
 title;
 footnote;
 
-/*--------------------------------------------------------------------------
-  PROJECT CONFIGURATION
-  IMPORTANT: MYLIB is the required permanent SAS library name.
---------------------------------------------------------------------------*/
+
 %let PROJECT_PATH = ~/Essentials_SAS/Final Project;
 %let DATA_PATH    = &PROJECT_PATH/Dataset;
 
-/* Stage 3 subsetting parameter: keeps the full merged table intact, but
-   focuses the analysis table on realistic consumer-credit records. */
+
 %let MAX_ANALYSIS_INCOME = 10000000;
 
 libname MYLIB "&DATA_PATH";
@@ -44,10 +16,10 @@ libname MYLIB "&DATA_PATH";
 proc datasets library=work kill nolist;
 quit;
 
-/*==========================================================================
-  STAGE 1: DATA INGESTION
-  Purpose: Load the raw train and test CSV files into SAS using PROC IMPORT.
-==========================================================================*/
+/*
+  DATA INGESTION
+  load the raw train and test CSV files.
+*/
 
 proc import datafile="&DATA_PATH/credit_train.csv"
     out=MYLIB.credit_train_raw
@@ -75,16 +47,15 @@ run;
 
 title;
 
-/*==========================================================================
-  STAGE 2: DATA CLEAN UP
-  Purpose: Remove labels not shared by both files, standardize text fields,
-           fix known placeholders, handle missing/invalid values, create
-           privacy-safe identifiers, and remove raw ID fields from all
-           cleaned/reporting tables.
-==========================================================================*/
+/*
+  DATA CLEAN UP
+  Remove labels not shared by both files, standardize text fields,
+  fix known placeholders, handle missing/invalid values, create
+  privacy-safe identifiers, and remove raw ID fields from all
+  leaned/reporting tables.
+*/
 
-/* The target label exists only in the training file. Dropping it allows the
-   train and test records to share the same pipeline structure. */
+/* drop target label */
 data work.credit_train_nolabel;
     length Data_Source $5;
     set MYLIB.credit_train_raw;
@@ -98,13 +69,13 @@ data work.credit_test_labeled;
     Data_Source = "TEST";
 run;
 
-/* Combine train and test records into one raw working stream. */
+/* combine train and test */
 data work.credit_combined_raw;
     set work.credit_train_nolabel
         work.credit_test_labeled;
 run;
 
-/* Remove records with missing raw keys before hashing/masking. */
+/* remove records with missing raw keys */
 data work.credit_combined_noempty;
     set work.credit_combined_raw;
 
@@ -112,8 +83,7 @@ data work.credit_combined_noempty;
     if missing(Customer_ID) then delete;
 run;
 
-/* Standardize text and create privacy-safe keys. The raw GUID fields are
-   dropped after producing masked display IDs and MD5-based join keys. */
+
 data work.credit_combined_standardized;
     length Loan_Key Customer_Key $32
            Masked_Loan_ID Masked_Customer_ID $20;
@@ -147,23 +117,19 @@ data work.credit_combined_standardized;
     drop Loan_ID Customer_ID;
 run;
 
-/* Fix placeholder and invalid numerical values. */
+/* fix placeholder and invalid numerical values */
 data work.credit_combined_fixed;
     set work.credit_combined_standardized;
 
     Bankruptcies_Num = input(cats(Bankruptcies), ?? best32.);
     Tax_Liens_Num    = input(cats(Tax_Liens), ?? best32.);
 
-    /* 99999999 is a known placeholder, not a real loan amount. */
     if Current_Loan_Amount = 99999999 then Current_Loan_Amount = .;
 
-    /* Some credit scores appear to be multiplied by 10. */
     if Credit_Score > 850 then Credit_Score = Credit_Score / 10;
 
-    /* Keep only valid credit score range values. */
     if Credit_Score < 300 or Credit_Score > 850 then Credit_Score = .;
 
-    /* Remove impossible negative values. */
     if Annual_Income < 0 then Annual_Income = .;
     if Monthly_Debt < 0 then Monthly_Debt = .;
     if Years_of_Credit_History < 0 then Years_of_Credit_History = .;
@@ -175,7 +141,6 @@ data work.credit_combined_fixed;
     if Bankruptcies_Num < 0 then Bankruptcies_Num = .;
     if Tax_Liens_Num < 0 then Tax_Liens_Num = .;
 
-    /* Missing delinquency history is treated as no recent delinquency record. */
     if missing(Months_since_last_delinquent) then Months_since_last_delinquent = 0;
 
     drop Bankruptcies Tax_Liens;
@@ -183,7 +148,6 @@ data work.credit_combined_fixed;
            Tax_Liens_Num    = Tax_Liens;
 run;
 
-/* Convert job tenure text into a numeric field. */
 data work.credit_combined_jobyears;
     set work.credit_combined_fixed;
 
@@ -198,7 +162,6 @@ data work.credit_combined_jobyears;
     drop Job_Text;
 run;
 
-/* Remove rows missing fields needed for reliable reporting and modeling. */
 data work.credit_combined_nonull;
     set work.credit_combined_jobyears;
 
@@ -213,7 +176,6 @@ data work.credit_combined_nonull;
     if missing(Purpose) then delete;
 run;
 
-/* Remove duplicate loan records using the privacy-safe loan key. */
 proc sort data=work.credit_combined_nonull
     out=MYLIB.credit_combined_clean
     nodupkey;
@@ -234,14 +196,14 @@ quit;
 
 title;
 
-/*==========================================================================
-  STAGE 3: DATA TRANSFORMATIONS
-  Purpose: Split one complex table into user and loan tables, sort by keys,
-           merge them back using MERGE/BY with IN= tracking variables, and
-           create an analysis subset for high-value reporting.
-==========================================================================*/
+/*
+  DATA TRANSFORMATIONS
+  Split one complex table into user and loan tables, sort by keys,
+  merge them back using MERGE/BY with IN= tracking variables, and
+  create an analysis subset for high-value reporting.
+*/
 
-/* User table: borrower-level attributes. */
+/* eser table. */
 data work.user_table_stage;
     set MYLIB.credit_combined_clean;
 
@@ -270,7 +232,7 @@ proc sort data=work.user_table_stage
     by Customer_Key;
 run;
 
-/* Loan table: loan-level attributes. */
+/* loan table */
 data work.loan_table_stage;
     set MYLIB.credit_combined_clean;
 
@@ -290,7 +252,6 @@ proc sort data=work.loan_table_stage
     by Loan_Key;
 run;
 
-/* Sort by the relational key before merging. */
 proc sort data=MYLIB.user_table
     out=work.user_table_sorted;
     by Customer_Key;
@@ -301,7 +262,7 @@ proc sort data=MYLIB.loan_table
     by Customer_Key;
 run;
 
-/* Inner join through DATA step MERGE using IN= coordinate tracking. */
+/* inner join */
 data MYLIB.credit_merged_demo;
     merge work.loan_table_sorted(in=inLoan)
           work.user_table_sorted(in=inUser);
@@ -310,7 +271,6 @@ data MYLIB.credit_merged_demo;
     if inLoan and inUser;
 run;
 
-/* Unmatched loans are kept as a QC table for the technical defense. */
 data work.unmatched_loans;
     merge work.loan_table_sorted(in=inLoan)
           work.user_table_sorted(in=inUser);
@@ -319,8 +279,7 @@ data work.unmatched_loans;
     if inLoan and not inUser;
 run;
 
-/* Explicit subsetting step: the full merged table remains available, while
-   this analysis base filters extreme annual-income outliers from reporting. */
+
 data MYLIB.credit_analysis_base;
     set MYLIB.credit_merged_demo;
 
@@ -371,28 +330,28 @@ run;
 
 title;
 
-/*==========================================================================
-  STAGE 4: CALCULATIONS
-  Purpose: Build continuous indicators, perform sequential arithmetic, use an
-           array to sum derogatory credit marks, and derive a binary risk flag.
-==========================================================================*/
+/*
+  CALCULATIONS
+  Build continuous indicators, perform sequential arithmetic, use an
+  array to sum derogatory credit marks, and derive a binary risk flag.
+*/
 
 data MYLIB.credit_calculated;
     set MYLIB.credit_analysis_base;
 
-    /* Continuous indicator: annualized debt burden. */
+    /* annualized debt burden. */
     if Annual_Income > 0 then Debt_To_Income = (Monthly_Debt * 12) / Annual_Income;
     else Debt_To_Income = .;
 
-    /* Continuous indicator: credit utilization ratio. */
+    /* credit utilization ratio. */
     if Maximum_Open_Credit > 0 then Credit_Utilization = Current_Credit_Balance / Maximum_Open_Credit;
     else Credit_Utilization = .;
 
-    /* Sequential/compounding-style calculations for reporting. */
+    /* sequential/compounding-style calculations for reporting. */
     Projected_Annual_Debt = Monthly_Debt * 12;
     Estimated_Free_Income = Annual_Income - Projected_Annual_Debt;
 
-    /* Array logic over credit-history problem columns. */
+    /* aray logic over credit-history problem columns. */
     array credit_vars{3} Number_of_Credit_Problems Bankruptcies Tax_Liens;
 
     Total_Derogatory_Marks = 0;
@@ -422,18 +381,18 @@ run;
 
 title;
 
-/*==========================================================================
-  STAGE 5: APPLYING SAS TECHNIQUES
+/*
+  APPLYING SAS TECHNIQUES
   Required advanced SAS methods demonstrated here:
       1. PROC FORMAT custom category bins
       2. PROC MEANS / PROC FREQ analytical summarization
       3. Macro automation for parameter-swap defense
       4. PROC SGPLOT visual representation
-==========================================================================*/
+*/
 
-/*------------------------------
+/*
   Technique 1: Custom Formatting
-------------------------------*/
+*/
 proc format;
     value CREDITF
         low - <580 = "Poor"
@@ -476,9 +435,9 @@ proc freq data=MYLIB.credit_stage5;
     title "Stage 5 QC: Formatted Category Distributions";
 run;
 
-/*--------------------------------------------
+/*
   Technique 2: Analytical Summarization
---------------------------------------------*/
+*/
 proc means data=MYLIB.credit_stage5 n mean median maxdec=2;
     class Credit_Tier;
     var Current_Loan_Amount Debt_To_Income Credit_Utilization;
@@ -490,10 +449,10 @@ proc freq data=MYLIB.credit_stage5;
     title "Stage 5 Technique: PROC FREQ Credit Tier by Risk Label";
 run;
 
-/*--------------------------------------------
+/*
   Technique 3: Macro Automation
   This macro supports the live parameter swap defense.
---------------------------------------------*/
+*/
 %macro AnalyzeLoanRisk(TargetPurpose=Debt Consolidation,
                        MinCreditScore=300,
                        OutTable=MYLIB.macro_risk_summary);
@@ -531,9 +490,9 @@ run;
                  MinCreditScore=300,
                  OutTable=MYLIB.macro_home_improvements);
 
-/*--------------------------------------------
+/*
   Technique 4: Visual Representation
---------------------------------------------*/
+*/
 proc sort data=MYLIB.credit_stage5
     out=work.credit_stage5_for_charts;
     by Credit_Tier_Order;
@@ -567,11 +526,11 @@ run;
 
 title;
 
-/*==========================================================================
-  STAGE 6: RESULTS & INSIGHTS OUTPUTS
-  Purpose: Generate clean summary tables that support three strategic
-           findings for the report and class presentation.
-==========================================================================*/
+/*
+  RESULTS & INSIGHTS OUTPUTS
+  Generate clean summary tables that support three strategic
+  findings for the report and class presentation.
+*/
 
 proc sql;
     create table MYLIB.insight_1_credit_tier as
@@ -629,24 +588,3 @@ run;
 
 title;
 footnote;
-
-/*==========================================================================
-  END OF PIPELINE
-  Permanent MYLIB tables produced by this script include:
-      - credit_combined_clean
-      - user_table
-      - loan_table
-      - credit_merged_demo
-      - credit_analysis_base
-      - credit_calculated
-      - credit_stage5
-      - macro_debt_consolidation
-      - macro_home_improvements
-      - insight_1_credit_tier
-      - insight_2_purpose_risk
-      - insight_3_home_ownership
-
-  Raw imported tables still exist only as ingestion proof. All cleaned,
-  merged, calculated, macro, and insight outputs use masked IDs and/or
-  hashed keys instead of raw Loan_ID / Customer_ID values.
-==========================================================================*/
